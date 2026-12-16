@@ -1,4 +1,4 @@
-// Danich_SSD130x_Fast v2.0.0 — Унифицированная библиотека 2-в-1 (OLED_NO_BUFFER / OLED_BUFFER)
+// Danich_SSD130x_Fast v2.1.0 — Унифицированная библиотека 2-в-1 (OLED_NO_BUFFER / OLED_BUFFER)
 // Для дисплеев SSD1306 / SSD1309 (I2C через microWire)
 #pragma once
 
@@ -118,7 +118,7 @@ public:
   // Перевод координаты row в нужный формат для текущего режима и высоты шрифта
   uint8_t _resolveY(uint8_t row) const
   {
-    if (row >= OLED_T)
+    if (row >= OLED_T || !insFont.isFontSet)
       return row;
     uint8_t totalPages = (insFont.height >> 3) * txtScale;
     if (_BUFF)
@@ -170,10 +170,14 @@ public:
   uint16_t printScroll(const char *str, uint8_t row, int16_t offsetX, uint8_t winX = 0, uint8_t winW = 128);
   uint16_t printScroll(const __FlashStringHelper *txt, uint8_t row, int16_t offsetX, uint8_t winX = 0, uint8_t winW = 128);
 
-  void resetTicker() { tickerX = 32767; }
-  void printTicker(char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128);
-  void printTicker(const char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128);
-  void printTicker(const __FlashStringHelper *txt, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128);
+  bool isBusy() const { return hwWaitShift; }
+  void resetTicker() { tickerX = 32767; hwCharIdx = 0; hwColIdx = 0; hwSpaceCols = 0; hwWaitShift = false; }
+  void printTicker(char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
+  void printTicker(const char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
+  void printTicker(const __FlashStringHelper *txt, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
+  void printTickerHW(char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
+  void printTickerHW(const char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
+  void printTickerHW(const __FlashStringHelper *txt, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
 
   // --- Методы вывода (print) ---
 #ifdef RENESAS_CORTEX_M4
@@ -188,14 +192,15 @@ public:
 
   void print(int32_t val, uint8_t col = OLED_N, uint8_t row = OLED_N, uint8_t base = DEC);
   void print(uint32_t val, uint8_t col = OLED_N, uint8_t row = OLED_N, uint8_t base = DEC);
-  void print(double val, uint8_t col = OLED_N, uint8_t row = OLED_N, int decimals = 2);
+  void print(double val, uint8_t col = OLED_N, uint8_t row = OLED_N, uint8_t decimals = 2);
 
   void print(char *str, uint8_t col = OLED_N, uint8_t row = OLED_N);
   void print(const char *str, uint8_t col = OLED_N, uint8_t row = OLED_N);
   void print(const String &str, uint8_t col = OLED_N, uint8_t row = OLED_N);
   void print(char c, uint8_t x = OLED_N, uint8_t y = OLED_N);
   void print(const __FlashStringHelper *txt, uint8_t x = OLED_N, uint8_t y = OLED_N);
-  void printPadZero(uint16_t val, uint8_t width, uint8_t x = OLED_N, uint8_t y = OLED_N);
+  void printPadZero(uint32_t val, uint8_t width, uint8_t x = OLED_N, uint8_t y = OLED_N);
+  void printFixed(int32_t val, uint8_t decimals, uint8_t x = OLED_N, uint8_t y = OLED_N, uint8_t width = 0);
 
   uint8_t numX = 0;
   uint8_t numY = 0;
@@ -207,6 +212,11 @@ private:
 
   uint32_t tTicker = 0;
   int16_t tickerX = 32767;
+  OledChip chipType = OLED_1309;
+  uint8_t hwCharIdx = 0;
+  uint8_t hwColIdx = 0;
+  uint8_t hwSpaceCols = 0;
+  bool hwWaitShift = false;
 
   // Видеобуфер (0 байт в OLED_NO_BUFFER, 1024 байт в OLED_BUFFER)
   uint8_t arrBuffer[_BUFF ? 1024 : 0];
@@ -224,20 +234,24 @@ private:
     uint8_t sumSymbol = 0;
     bool inverted = false;
     bool isFontSet = false;
-    uint8_t startSpace[3] = {0};
-    uint8_t sumSpace[3] = {0};
+    uint16_t spaceOffset = 0;
+    uint8_t intervals = 0;
   } insFont;
 
   void _begin(OledChip chip, int8_t sda, int8_t scl);
   void _setPixelBuf(int16_t x, int16_t y, bool color);
   void _markDirty(uint8_t x0, uint8_t x1, uint8_t p0, uint8_t p1);
-  void _print(char *str, uint8_t col = OLED_N, uint8_t row = OLED_N);
-  uint16_t _printScroll(char *str, uint8_t row, int16_t offsetX, uint8_t winX, uint8_t winW);
-  void _printTicker(char *str, uint8_t row, uint8_t winX, uint8_t winW);
-  char *_codingCP866(char *strUTF8);
+  void _print(const void *str, bool isProgmem, uint8_t col = OLED_N, uint8_t row = OLED_N);
+  void _printNum(uint32_t n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys);
+  void _printFixed(uint32_t n, bool isNegative, uint8_t decimals, uint8_t width, char padChar, uint8_t col, uint8_t str);
+  uint16_t _printScroll(const void *str, bool isProgmem, uint8_t row, int16_t offsetX, uint8_t winX, uint8_t winW, uint16_t loopPeriod = 0);
+  void _printTicker(const void *str, bool isProgmem, uint8_t row, uint8_t winX, uint8_t winW, bool toRight, uint8_t gapCols);
+  void _printTickerHW(const void *str, bool isProgmem, uint8_t row, uint8_t winX, uint8_t winW, bool toRight, uint8_t gapCols);
+  uint16_t _readCharAt(const uint8_t *base, uint16_t bytePos, bool isProgmem) const;
   uint16_t _getGlyphIndex(uint8_t ch) const;
 
   void _setWindow(uint8_t col0, uint8_t col1, uint8_t page0, uint8_t page1);
+  void _writeDataByte(uint8_t data, uint8_t &txCount);
   void _sendCommand(uint8_t cmd);
   void _sendCommand2(uint8_t cmd, uint8_t arg);
 };
