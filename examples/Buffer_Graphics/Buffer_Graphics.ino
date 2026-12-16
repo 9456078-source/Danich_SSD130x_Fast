@@ -1,12 +1,11 @@
-#include <microWire.h>
 #include <Danich_SSD130x_Fast.h>
 
 // Включаем буферный режим (1024 байта ОЗУ):
 Danich_SSD130x_Fast<OLED_BUFFER> myOLED(0x3C);
 
 void setup() {
-  myOLED.begin(OLED_1309);   // Для экранов на SSD1306 укажите OLED_1306
-  Wire.setClock(600000L);    // Разгон I2C до 600 кГц
+  myOLED.begin(OLED_1309);   // Для экранов на SSD1306 укажите OLED_1306 (I2C уже настроен на 400 кГц)
+  // Wire.setClock(600000L); // При желании на AVR можно разогнать шину до 600 кГц
 
   myOLED.setFont(SmallFontRus);
 
