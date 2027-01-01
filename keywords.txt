@@ -51,8 +51,9 @@ resetTicker	KEYWORD2
 print	KEYWORD2
 printPadZero	KEYWORD2
 printFixed	KEYWORD2
-printTickerHW	KEYWORD2
 isBusy	KEYWORD2
+stopScroll	KEYWORD2
+resetTicker	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)

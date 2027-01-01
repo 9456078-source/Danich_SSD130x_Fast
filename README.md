@@ -1,6 +1,4 @@
-# Danich_SSD130x_Fast (v2.1.0)
-![No Buffer Demo](demo_nobuf.gif) ![Buffer Demo](demo_buf.gif)
-
+# Danich_SSD130x_Fast (v2.1.1)
 Лёгкая и сверхбыстрая библиотека **2-в-1** для монохромных OLED-дисплеев 128×64 на контроллерах **SSD1306** и **SSD1309** (I2C через `microWire`).
 
 - **Два режима работы в одной библиотеке (выбор при создании объекта):**
@@ -109,7 +107,8 @@ void printFixed(val, dec, col, row, width = 0); // Вывод целого чи�
 void printTicker(str, row, speedMs = 25, winX = 0, winW = 128, toRight = false, gapCols = 12);   // Программная (любые чипы и масштабы 1x..4x)
 void printTickerHW(str, row, speedMs = 25, winX = 0, winW = 128, toRight = false, gapCols = 12); // Аппаратная только для OLED_1309 (минимум трафика I2C)
 bool isBusy();                                                  // true, пока SSD1309 выполняет аппаратный сдвиг кадра (20 мс)
-void resetTicker();                                             // Сброс позиции при смене текста
+void stopScroll();                                              // Остановка аппаратного сдвига GDDRAM (команда 0x2E)
+void resetTicker();                                             // Сброс позиции и остановка сдвига при смене текста
 uint16_t printScroll(str, row, offsetX, winX = 0, winW = 128);  // Ручной попиксельный сдвиг
 // Аргументы printTicker / printTickerHW:
 //   str     — текст ("...", F("..."), char*, String) любой длины без обрезки
@@ -184,7 +183,7 @@ void setup() {
   myOLED.print(F(" RUN "), 8, 6);
   myOLED.invText(false);
   myOLED.print(F("Ver: "), 52, 6);
-  myOLED.printPadZero(210, 3);
+  myOLED.printPadZero(211, 3);
 }
 
 void loop() {
@@ -197,6 +196,11 @@ void loop() {
 
 <a id="versions"></a>
 ## Версии
+- **v2.1.1** — аудит по даташитам Solomon Systech SSD1306/SSD1309, защита границ и стабильность:
+  - Добавлена проверка ответа дисплея (`bool begin(...)` возвращает `false` при отсутствии ACK на шине I2C) и команда разблокировки `0xFD, 0x12` в профиль `OLED_1309`.
+  - Добавлен метод `stopScroll()` (команда `0x2E`) с автоматическим вызовом из `clrScr()` и `resetTicker()` для корректной остановки аппаратного сдвига SSD1309.
+  - Исправлен учёт `flgPageCoord` в `printScroll()`, `printTicker()` и `printTickerHW()` для буферного режима `OLED_BUFFER`.
+  - Добавлена защита от выхода за пределы массива шрифта при передаче управляющих или отсутствующих в шрифте символов, а также явная защита от конфликта с `Wire.h` на AVR и поле `depends=microWire` в `library.properties`.
 - **v2.1.0** — чистый потоковый рендер без буферов и целочисленное форматирование:
   - Полностью удалены промежуточные строковые буферы со стека во всех методах `print()` и `printScroll()` — строки любой длины из Flash (`F("...")`) и RAM декодируются на лету при отправке в I2C.
   - Добавлен единый целочисленный форматтер `printFixed(val, decimals, col, row, width)` для вывода дробных значений без использования `float` (экономия ~1.5–2 КБ Flash на AVR) с выравниванием по ширине поля и затиранием «хвостов».
