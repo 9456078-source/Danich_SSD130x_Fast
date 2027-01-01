@@ -1,4 +1,4 @@
-// Danich_SSD130x_Fast v2.1.0 — Унифицированная библиотека 2-в-1 (OLED_NO_BUFFER / OLED_BUFFER)
+// Danich_SSD130x_Fast v2.1.1 — Унифицированная библиотека 2-в-1 (OLED_NO_BUFFER / OLED_BUFFER)
 // Для дисплеев SSD1306 / SSD1309 (I2C через microWire)
 #pragma once
 
@@ -8,10 +8,18 @@
 #include <Arduino.h>
 #if defined(__AVR__)
 #include <microWire.h>
+#if defined(TwoWire_h) && !defined(microWire_h)
+  // В сборку попал стандартный Wire.h: он и microWire несовместимы (оба объявляют class TwoWire),
+  // а транзакции библиотеки >32 Б на стандартном Wire молча обрезаются. Сообщаем явно.
+  #error "Danich_SSD130x_Fast: на AVR требуется microWire.h. Уберите #include <Wire.h> из скетча и других библиотек."
+#endif
 #else
 #include <Wire.h>
 #endif
+
+#ifndef CUSTOM_FONTS
 #include "DefaultFonts.h"
+#endif
 
 // --- Режимы работы буфера ---
 constexpr uint8_t OLED_NO_BUFFER = 0; // 0 байт ОЗУ, прямой потоковый вывод
@@ -81,7 +89,8 @@ public:
   }
 
   // Инициализация (по умолчанию OLED_1309; на ESP32/ESP8266 можно указать пины sda, scl)
-  void begin(OledChip chip = OLED_1309, int8_t sda = -1, int8_t scl = -1) { _begin(chip, sda, scl); }
+  // Возвращает true, если дисплей ответил ACK на init-посылку.
+  bool begin(OledChip chip = OLED_1309, int8_t sda = -1, int8_t scl = -1) { return _begin(chip, sda, scl); }
 
   // --- Управление экраном и буфером ---
   void clrScr(bool fillWhite = false);
@@ -171,7 +180,11 @@ public:
   uint16_t printScroll(const __FlashStringHelper *txt, uint8_t row, int16_t offsetX, uint8_t winX = 0, uint8_t winW = 128);
 
   bool isBusy() const { return hwWaitShift; }
-  void resetTicker() { tickerX = 32767; hwCharIdx = 0; hwColIdx = 0; hwSpaceCols = 0; hwWaitShift = false; }
+  void resetTicker() { stopScroll(); }
+  // Останов аппаратной прокрутки SSD1309 (команда 0x2E) и сброс состояния тикера.
+  // ВАЖНО (SSD1309 Rev 1.1 §10.25): после 2Eh данные GDDRAM в окне прокрутки недействительны
+  // — сразу перерисуйте экран (clrScr()/update()/print). clrScr() вызывает stopScroll() автоматически.
+  void stopScroll();
   void printTicker(char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
   void printTicker(const char *str, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
   void printTicker(const __FlashStringHelper *txt, uint8_t row, uint16_t speedMs = 25, uint8_t winX = 0, uint8_t winW = 128, bool toRight = false, uint8_t gapCols = 12);
@@ -217,6 +230,7 @@ private:
   uint8_t hwColIdx = 0;
   uint8_t hwSpaceCols = 0;
   bool hwWaitShift = false;
+  bool hwScrollOn = false; // аппаратная прокрутка 0x2C/0x2D запущена (только SSD1309)
 
   // Видеобуфер (0 байт в OLED_NO_BUFFER, 1024 байт в OLED_BUFFER)
   uint8_t arrBuffer[_BUFF ? 1024 : 0];
@@ -238,11 +252,12 @@ private:
     uint8_t intervals = 0;
   } insFont;
 
-  void _begin(OledChip chip, int8_t sda, int8_t scl);
+  bool _begin(OledChip chip, int8_t sda, int8_t scl);
   void _setPixelBuf(int16_t x, int16_t y, bool color);
   void _markDirty(uint8_t x0, uint8_t x1, uint8_t p0, uint8_t p1);
   void _print(const void *str, bool isProgmem, uint8_t col = OLED_N, uint8_t row = OLED_N);
-  void _printNum(uint32_t n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys);
+  template <typename T>
+  void _printNum(T n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys);
   void _printFixed(uint32_t n, bool isNegative, uint8_t decimals, uint8_t width, char padChar, uint8_t col, uint8_t str);
   uint16_t _printScroll(const void *str, bool isProgmem, uint8_t row, int16_t offsetX, uint8_t winX, uint8_t winW, uint16_t loopPeriod = 0);
   void _printTicker(const void *str, bool isProgmem, uint8_t row, uint8_t winX, uint8_t winW, bool toRight, uint8_t gapCols);

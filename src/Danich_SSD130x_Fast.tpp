@@ -1,6 +1,7 @@
 // Профили инициализации
 static const uint8_t init_cmds_1309[] PROGMEM = {
     SSD1306_DISPLAY_OFF,               // Выключить дисплей на время настройки
+    0xFD, 0x12,                        // Command Lock: разблокировать команды (если чип был залочен вендором)
     SSD1306_SET_DISPLAY_CLOCK, 0x80,   // Частота генератора (8) и делитель (0) — быстрый кадр для SSD1309
     SSD1306_SET_MULTIPLEX_RATIO, 0x3F, // Высота матрицы: 64 строки (0x3F + 1)
     SSD1306_SET_DISPLAY_OFFSET, 0x00,  // Вертикальное смещение экрана: 0
@@ -10,8 +11,8 @@ static const uint8_t init_cmds_1309[] PROGMEM = {
     SSD1306_SET_REMAP_T_TO_D,          // Отражение по вертикали: нормальное (сверху вниз)
     SSD1306_SET_COM_PINS, 0x12,        // Конфигурация выводов COM: альтернативная разводка (для 128x64)
     SSD1306_SET_CONTRAST, 0xCF,        // Начальный контраст / яркость (0x00..0xFF)
-    SSD1306_SET_PRECHARGE_PERIOD, 0x18,// Период предзаряда пикселей (фаза 1 = 8, фаза 2 = 1 — мягкий режим для 1309)
-    SSD1306_SET_VCOM_DESELECT, 0x00,   // Уровень VCOMH deselect (глубокий чёрный фон для 1309)
+    SSD1306_SET_PRECHARGE_PERIOD, 0x18,// Период предзаряда (0x18: фаза1=8 [A[3:0]], фаза2=1 [A[7:4]] — внешний ВВ-питатель, без charge pump)
+    SSD1306_SET_VCOM_DESELECT, 0x00,   // Уровень VCOMH deselect ~0.64*VCC (валидные: 00h/34h/3Ch, RESET=34h)
     SSD1306_RAM_ON,                    // Выводить изображение из видеопамяти (GDDRAM)
     SSD1306_INVERT_OFF,                // Инверсия цветов выключена (обычный режим)
     SSD1306_DISPLAY_ON};               // Включить дисплей
@@ -28,15 +29,15 @@ static const uint8_t init_cmds_1306[] PROGMEM = {
     SSD1306_SET_REMAP_T_TO_D,          // Отражение по вертикали: нормальное (сверху вниз)
     SSD1306_SET_COM_PINS, 0x12,        // Конфигурация выводов COM: альтернативная разводка (для 128x64)
     SSD1306_SET_CONTRAST, 0x8F,        // Начальный контраст / яркость (0x00..0xFF)
-    SSD1306_SET_PRECHARGE_PERIOD, 0xF1,// Период предзаряда пикселей (фаза 1 = 1, фаза 2 = 15 — для DC-DC 1306)
-    SSD1306_SET_VCOM_DESELECT, 0x40,   // Уровень VCOMH deselect (стандартный ~0.77 * VCC для 1306)
+    SSD1306_SET_PRECHARGE_PERIOD, 0xF1,// Период предзаряда (0xF1: фаза1=1 [A[3:0]], фаза2=15 [A[7:4]] — под встроенный charge pump)
+    SSD1306_SET_VCOM_DESELECT, 0x00,   // Уровень VCOMH deselect ~0.65*VCC (валидные: 00h/20h/30h, RESET=20h)
     SSD1306_RAM_ON,                    // Выводить изображение из видеопамяти (GDDRAM)
     SSD1306_INVERT_OFF,                // Инверсия цветов выключена (обычный режим)
     SSD1306_DISPLAY_ON};               // Включить дисплей
 //*********************************************************************
 
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::_begin(OledChip chip, int8_t sda, int8_t scl)
+bool Danich_SSD130x_Fast<_BUFF>::_begin(OledChip chip, int8_t sda, int8_t scl)
 {
 #if defined(ESP32) || defined(ESP8266)
   if (sda >= 0 && scl >= 0)
@@ -60,17 +61,20 @@ void Danich_SSD130x_Fast<_BUFF>::_begin(OledChip chip, int8_t sda, int8_t scl)
   {
     Wire.write(pgm_read_byte(&table[i]));
   }
-  Wire.endTransmission();
+  uint8_t err = Wire.endTransmission();
 
   clrScr(false);
   if (_BUFF)
     update();
+  return (err == 0); // false = NACK: дисплей не отвечает (нет подключения / неверный адрес)
 }
 
 //*********************************************************************
 template <uint8_t _BUFF>
 void Danich_SSD130x_Fast<_BUFF>::clrScr(bool color)
 {
+  if (hwScrollOn)
+    stopScroll(); // аппаратная прокрутка сдула бы весь свежевыведенный кадр
   uint8_t fillByte = color ? 0xFF : 0x00;
   if (_BUFF)
   {
@@ -413,7 +417,7 @@ void Danich_SSD130x_Fast<_BUFF>::drawLine(int16_t x0, int16_t y0, int16_t x1, in
       _setPixelBuf(x0, y0, color);
       if (x0 == x1 && y0 == y1)
         break;
-      int16_t e2 = err << 1;
+      int16_t e2 = err * 2;
       if (e2 >= dy)
       {
         err += dy;
@@ -741,7 +745,7 @@ void Danich_SSD130x_Fast<_BUFF>::setFont(const uint8_t *font)
 
 static __attribute__((noinline)) uint16_t _danichDecodeChar(uint8_t c1, uint8_t c2, uint8_t coding);
 
-static __attribute__((noinline)) uint16_t _danichPrevChar(const uint8_t *base, uint16_t idx, bool isProgmem, bool isUtf8)
+static __attribute__((noinline, unused)) uint16_t _danichPrevChar(const uint8_t *base, uint16_t idx, bool isProgmem, bool isUtf8)
 {
   if (idx == 0)
   {
@@ -782,28 +786,44 @@ uint16_t Danich_SSD130x_Fast<_BUFF>::_getGlyphIndex(uint8_t ch) const
     if (pgm_read_byte(&insFont.font[addr]) < ch)
       num -= pgm_read_byte(&insFont.font[addr + 1]);
   }
-  return num - insFont.firstSymbol;
+  uint16_t idx = num - insFont.firstSymbol;
+  if (ch < insFont.firstSymbol || idx >= insFont.sumSymbol)
+    idx = 0;
+  return idx;
 }
 //*********************************************************************
 #ifdef RENESAS_CORTEX_M4
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int num, uint8_t col, uint8_t str, uint8_t sys) { print((int32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(int num, uint8_t col, uint8_t str, uint8_t sys) {
+  bool neg = (num < 0);
+  uint16_t n = neg ? (0U - (uint16_t)num) : (uint16_t)num;
+  _printNum(n, neg, col, str, sys);
+}
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(unsigned int num, uint8_t col, uint8_t str, uint8_t sys) { print((uint32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(unsigned int num, uint8_t col, uint8_t str, uint8_t sys) { _printNum((uint16_t)num, false, col, str, sys); }
 #else
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int8_t num, uint8_t col, uint8_t str, uint8_t sys) { print((int32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(int8_t num, uint8_t col, uint8_t str, uint8_t sys) {
+  bool neg = (num < 0);
+  uint8_t n = neg ? (0U - (uint8_t)num) : (uint8_t)num;
+  _printNum(n, neg, col, str, sys);
+}
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(uint8_t num, uint8_t col, uint8_t str, uint8_t sys) { print((uint32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(uint8_t num, uint8_t col, uint8_t str, uint8_t sys) { _printNum(num, false, col, str, sys); }
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int16_t num, uint8_t col, uint8_t str, uint8_t sys) { print((int32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(int16_t num, uint8_t col, uint8_t str, uint8_t sys) {
+  bool neg = (num < 0);
+  uint16_t n = neg ? (0U - (uint16_t)num) : (uint16_t)num;
+  _printNum(n, neg, col, str, sys);
+}
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(uint16_t num, uint8_t col, uint8_t str, uint8_t sys) { print((uint32_t)num, col, str, sys); }
+void Danich_SSD130x_Fast<_BUFF>::print(uint16_t num, uint8_t col, uint8_t str, uint8_t sys) { _printNum(num, false, col, str, sys); }
 #endif
 
 //*********************************************************************
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::_printNum(uint32_t n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys)
+template <typename T>
+void Danich_SSD130x_Fast<_BUFF>::_printNum(T n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys)
 {
   if (sys < 2 || sys > 36)
     sys = 10;
@@ -1250,6 +1270,8 @@ uint16_t Danich_SSD130x_Fast<_BUFF>::_printScroll(const void *str, bool isProgme
   uint8_t scale = txtScale;
   uint8_t charStepX = fontWidth * scale;
   uint8_t totalPages = fontPages * scale;
+  if (_BUFF && !flgPageCoord)
+    row = (row > 63) ? 7 : (uint8_t)((row >> 3) + totalPages - 1);
 
   const uint8_t *basePtr = (const uint8_t *)str;
   uint16_t numChars = 0;
@@ -1531,6 +1553,8 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
   uint8_t endCol = winX + winW - 1;
   uint8_t fontWidth = insFont.width;
   uint8_t fontPages = insFont.height >> 3;
+  if (_BUFF && !flgPageCoord)
+    row = (row > 63) ? 7 : (uint8_t)((row >> 3) + fontPages - 1);
   int8_t firstPage = (int8_t)row + 1 - (int8_t)fontPages;
   uint8_t p0 = (firstPage < 0) ? 0 : (uint8_t)firstPage;
   uint8_t p1 = (row > 7) ? 7 : row;
@@ -1555,6 +1579,7 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
     Wire.write(endCol);
     Wire.endTransmission();
 
+    hwScrollOn = true;
     hwWaitShift = true;
   }
   else
@@ -1628,6 +1653,26 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
     }
     Wire.endTransmission();
   }
+}
+
+//*********************************************************************
+// Останов аппаратной прокрутки SSD1309 (0x2E) + полный сброс состояния тикера.
+template <uint8_t _BUFF>
+void Danich_SSD130x_Fast<_BUFF>::stopScroll()
+{
+  if (chipType == OLED_1309 && hwScrollOn)
+  {
+    Wire.beginTransmission(dispAddr);
+    Wire.write(SSD1306_COMMAND);
+    Wire.write(0x2E); // DEACTIVATE_SCROLL
+    Wire.endTransmission();
+    hwScrollOn = false;
+  }
+  tickerX = 32767;
+  hwCharIdx = 0;
+  hwColIdx = 0;
+  hwSpaceCols = 0;
+  hwWaitShift = false;
 }
 
 //*********************************************************************
