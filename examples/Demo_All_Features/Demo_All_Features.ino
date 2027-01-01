@@ -60,9 +60,9 @@ void setup() {
   myOLED.print(DEMO_MODE == OLED_BUFFER ? F(" BUF ") : F(" RUN "), 8, 6);
   myOLED.invText(false);
 
-  myOLED.drawBitmap(75, OLED_B, icon16x16, 16, 16);
+  myOLED.drawBitmap(80, OLED_B, icon16x16, 16, 16);
 
-  myOLED.print(F("v2.1.0 "), 40, OLED_B);
+  myOLED.print(F("v2.1.1"), 40, OLED_B);
   if (DEMO_MODE == OLED_BUFFER) myOLED.update();
 }
 
