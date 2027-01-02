@@ -221,7 +221,7 @@ void Danich_SSD130x_Fast<_BUFF>::update(uint8_t x0, uint8_t y0, uint8_t x1, uint
 
 //*********************************************************************
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::invScr(bool invert) { _sendCommand(SSD1306_INVERT_OFF + (invert ? 1 : 0)); }
+void Danich_SSD130x_Fast<_BUFF>::invScr(bool invert) { _sendCommand(invert ? SSD1306_INVERT_ON : SSD1306_INVERT_OFF); }
 
 template <uint8_t _BUFF>
 void Danich_SSD130x_Fast<_BUFF>::flipH(bool flip) { _sendCommand(flip ? SSD1306_SET_REMAP_R_TO_L : SSD1306_SET_REMAP_L_TO_R); }
@@ -380,6 +380,7 @@ void Danich_SSD130x_Fast<_BUFF>::drawVLine(uint8_t x, uint8_t y, uint8_t len, ui
     Wire.beginTransmission(dispAddr);
     Wire.write(SSD1306_DATA);
 
+    uint16_t step = 0;
     for (uint8_t p = pageStart; p <= pageEnd; p++)
     {
       uint8_t pageByte = 0x00;
@@ -388,9 +389,10 @@ void Danich_SSD130x_Fast<_BUFF>::drawVLine(uint8_t x, uint8_t y, uint8_t len, ui
 
       for (uint8_t b = bitStart; b <= bitEnd; b++)
       {
-        uint8_t offset = (uint8_t)(((p << 3) + b) - y);
-        if (gapLen == 0 || (offset % period) < dashLen)
+        if (gapLen == 0 || step < dashLen)
           pageByte |= (uint8_t)(1U << b);
+        if (gapLen > 0 && ++step >= period)
+          step = 0;
       }
       Wire.write(pageByte);
     }
@@ -403,6 +405,10 @@ void Danich_SSD130x_Fast<_BUFF>::drawLine(int16_t x0, int16_t y0, int16_t x1, in
 {
   if (_BUFF)
   {
+    if (x0 < -4096 || x0 > 4095 || x1 < -4096 || x1 > 4095 ||
+        y0 < -4096 || y0 > 4095 || y1 < -4096 || y1 > 4095)
+      return;
+
     bool prevUpd = flgAutoUpd;
     flgAutoUpd = false;
 
@@ -436,24 +442,21 @@ void Danich_SSD130x_Fast<_BUFF>::drawLine(int16_t x0, int16_t y0, int16_t x1, in
   }
   else
   {
-    if (y0 == y1 && y0 >= 0)
-    {
-      if (x0 > x1) { int16_t t = x0; x0 = x1; x1 = t; }
-      if (x1 >= 0)
-      {
-        uint8_t sx = (x0 < 0) ? 0 : (uint8_t)x0;
-        drawHLine(sx, (uint8_t)y0, (uint16_t)(x1 - sx + 1) > 128 ? 128 : (uint8_t)(x1 - sx + 1));
-      }
-    }
-    else if (x0 == x1 && x0 >= 0)
-    {
-      if (y0 > y1) { int16_t t = y0; y0 = y1; y1 = t; }
-      if (y1 >= 0)
-      {
-        uint8_t sy = (y0 < 0) ? 0 : (uint8_t)y0;
-        drawVLine((uint8_t)x0, sy, (uint16_t)(y1 - sy + 1) > 64 ? 64 : (uint8_t)(y1 - sy + 1));
-      }
-    }
+    if (x0 > x1) { int16_t t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int16_t t = y0; y0 = y1; y1 = t; }
+    if ((x0 != x1 && y0 != y1) || x1 < 0 || x0 > 127 || y1 < 0 || y0 > 63)
+      return;
+    if (x0 < 0) x0 = 0;
+    if (x1 > 127) x1 = 127;
+    if (y0 < 0) y0 = 0;
+    if (y1 > 63) y1 = 63;
+
+    if (!color)
+      fillRect((uint8_t)x0, (uint8_t)y0, (uint8_t)(x1 - x0 + 1), (uint8_t)(y1 - y0 + 1), false);
+    else if (y0 == y1)
+      drawHLine((uint8_t)x0, (uint8_t)y0, (uint8_t)(x1 - x0 + 1));
+    else
+      drawVLine((uint8_t)x0, (uint8_t)y0, (uint8_t)(y1 - y0 + 1));
   }
 }
 
@@ -461,19 +464,19 @@ void Danich_SSD130x_Fast<_BUFF>::drawLine(int16_t x0, int16_t y0, int16_t x1, in
 template <uint8_t _BUFF>
 void Danich_SSD130x_Fast<_BUFF>::drawRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint8_t dashLen, uint8_t gapLen)
 {
-  if (w == 0 || h == 0)
+  if (x >= 128 || y >= 64 || w == 0 || h == 0)
     return;
   bool prevUpd = flgAutoUpd;
   if (_BUFF)
     flgAutoUpd = false;
 
   drawHLine(x, y, w, dashLen, gapLen);
-  if (h > 1)
+  if (h > 1 && (uint16_t)y + h - 1 < 64)
     drawHLine(x, y + h - 1, w, dashLen, gapLen);
   if (h > 2)
   {
     drawVLine(x, y + 1, h - 2, dashLen, gapLen);
-    if (w > 1)
+    if (w > 1 && (uint16_t)x + w - 1 < 128)
       drawVLine(x + w - 1, y + 1, h - 2, dashLen, gapLen);
   }
 
@@ -497,20 +500,22 @@ void Danich_SSD130x_Fast<_BUFF>::fillRect(uint8_t x, uint8_t y, uint8_t w, uint8
 
   if (_BUFF)
   {
-    for (uint8_t dy = 0; dy < h; dy++)
+    uint8_t pStart = y >> 3;
+    uint8_t pEnd = (uint8_t)((y + h - 1) >> 3);
+    for (uint8_t p = pStart; p <= pEnd; p++)
     {
-      uint8_t py = y + dy;
-      uint16_t rowBase = (uint16_t)(py >> 3) << 7;
-      uint8_t mask = (uint8_t)(1U << (py & 7));
-      for (uint8_t dx = 0; dx < w; dx++)
-      {
-        if (color)
-          arrBuffer[rowBase + x + dx] |= mask;
-        else
-          arrBuffer[rowBase + x + dx] &= ~mask;
-      }
+      uint8_t mask = 0xFF;
+      if (p == pStart)
+        mask &= (uint8_t)(0xFF << (y & 7));
+      if (p == pEnd)
+        mask &= (uint8_t)(0xFF >> (7 - ((y + h - 1) & 7)));
+      uint16_t base = ((uint16_t)p << 7) + x;
+      if (color)
+        for (uint8_t i = 0; i < w; i++) arrBuffer[base + i] |= mask;
+      else
+        for (uint8_t i = 0; i < w; i++) arrBuffer[base + i] &= (uint8_t)~mask;
     }
-    _markDirty(x, x + w - 1, y >> 3, (y + h - 1) >> 3);
+    _markDirty(x, x + w - 1, pStart, pEnd);
     if (flgAutoUpd)
       update();
   }
@@ -703,6 +708,8 @@ void Danich_SSD130x_Fast<_BUFF>::drawBitmap(uint8_t col, uint8_t row, const uint
       int8_t topPage = (int8_t)row + 1 - (int8_t)pages;
       row = (topPage < 0) ? 0 : (uint8_t)topPage;
     }
+    else
+      row >>= 3;
 
     if (row >= 8)
       return;
@@ -739,11 +746,11 @@ void Danich_SSD130x_Fast<_BUFF>::setFont(const uint8_t *font)
   insFont.sumSymbol = pgm_read_byte(font + 3);
   insFont.isFontSet = true;
 
-  insFont.spaceOffset = (((uint16_t)insFont.sumSymbol * insFont.width * insFont.height) >> 3) + 4;
+  insFont.spaceOffset = (uint16_t)(((uint32_t)insFont.sumSymbol * insFont.width * insFont.height) >> 3) + 4;
   insFont.intervals = pgm_read_byte(&font[insFont.spaceOffset]);
 }
 
-static __attribute__((noinline)) uint16_t _danichDecodeChar(uint8_t c1, uint8_t c2, uint8_t coding);
+static __attribute__((noinline, unused)) uint16_t _danichDecodeChar(uint8_t c1, uint8_t c2, uint8_t coding);
 
 static __attribute__((noinline, unused)) uint16_t _danichPrevChar(const uint8_t *base, uint16_t idx, bool isProgmem, bool isUtf8)
 {
@@ -792,38 +799,8 @@ uint16_t Danich_SSD130x_Fast<_BUFF>::_getGlyphIndex(uint8_t ch) const
   return idx;
 }
 //*********************************************************************
-#ifdef RENESAS_CORTEX_M4
 template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int num, uint8_t col, uint8_t str, uint8_t sys) {
-  bool neg = (num < 0);
-  uint16_t n = neg ? (0U - (uint16_t)num) : (uint16_t)num;
-  _printNum(n, neg, col, str, sys);
-}
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(unsigned int num, uint8_t col, uint8_t str, uint8_t sys) { _printNum((uint16_t)num, false, col, str, sys); }
-#else
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int8_t num, uint8_t col, uint8_t str, uint8_t sys) {
-  bool neg = (num < 0);
-  uint8_t n = neg ? (0U - (uint8_t)num) : (uint8_t)num;
-  _printNum(n, neg, col, str, sys);
-}
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(uint8_t num, uint8_t col, uint8_t str, uint8_t sys) { _printNum(num, false, col, str, sys); }
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int16_t num, uint8_t col, uint8_t str, uint8_t sys) {
-  bool neg = (num < 0);
-  uint16_t n = neg ? (0U - (uint16_t)num) : (uint16_t)num;
-  _printNum(n, neg, col, str, sys);
-}
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(uint16_t num, uint8_t col, uint8_t str, uint8_t sys) { _printNum(num, false, col, str, sys); }
-#endif
-
-//*********************************************************************
-template <uint8_t _BUFF>
-template <typename T>
-void Danich_SSD130x_Fast<_BUFF>::_printNum(T n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys)
+void Danich_SSD130x_Fast<_BUFF>::_printNum32(uint32_t n, bool isNegative, uint8_t col, uint8_t str, uint8_t sys)
 {
   if (sys < 2 || sys > 36)
     sys = 10;
@@ -847,19 +824,20 @@ void Danich_SSD130x_Fast<_BUFF>::_printNum(T n, bool isNegative, uint8_t col, ui
   _print(ptr, false, col, str);
 }
 
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(int32_t num, uint8_t col, uint8_t str, uint8_t sys)
-{
-  bool isNegative = (num < 0);
-  uint32_t n = isNegative ? (0UL - (uint32_t)num) : (uint32_t)num;
-  _printNum(n, isNegative, col, str, sys);
-}
+#define DANICH_PRINT_INT(T, U) \
+  template <uint8_t _BUFF> \
+  void Danich_SSD130x_Fast<_BUFF>::print(T v, uint8_t col, uint8_t row, uint8_t base) \
+  { bool neg = (v < (T)0); _printNum32((uint32_t)(neg ? (U)0 - (U)v : (U)v), neg, col, row, base); }
 
-template <uint8_t _BUFF>
-void Danich_SSD130x_Fast<_BUFF>::print(uint32_t num, uint8_t col, uint8_t str, uint8_t sys)
-{
-  _printNum(num, false, col, str, sys);
-}
+DANICH_PRINT_INT(signed char, uint8_t)
+DANICH_PRINT_INT(unsigned char, uint8_t)
+DANICH_PRINT_INT(short, uint16_t)
+DANICH_PRINT_INT(unsigned short, uint16_t)
+DANICH_PRINT_INT(int, unsigned int)
+DANICH_PRINT_INT(unsigned int, unsigned int)
+DANICH_PRINT_INT(long, uint32_t)
+DANICH_PRINT_INT(unsigned long, uint32_t)
+#undef DANICH_PRINT_INT
 
 template <uint8_t _BUFF>
 void Danich_SSD130x_Fast<_BUFF>::print(double num, uint8_t col, uint8_t str, uint8_t sum)
@@ -1089,15 +1067,14 @@ void Danich_SSD130x_Fast<_BUFF>::_print(const void *txt, bool isProgmem, uint8_t
         uint16_t r = _readCharAt(basePtr, curPos, isProgmem);
         curPos += (uint8_t)(r >> 8);
         uint16_t num = _getGlyphIndex((uint8_t)r);
-        uint16_t charBase = num * fontWidth * fontPages + 4;
-        uint8_t baseX = numX + n * fontWidth;
+                uint8_t baseX = numX + n * fontWidth;
 
         for (uint8_t p = 0; p < fontPages; p++)
         {
           uint8_t pageY = startPage + p;
           if (pageY > 7)
             break;
-          uint16_t pageAddr = charBase + (uint16_t)p * fontWidth;
+          uint16_t pageAddr = _glyphAddr(num, p);
           uint16_t bufBase = ((uint16_t)pageY << 7) + baseX;
           for (uint8_t k = 0; k < fontWidth; k++)
           {
@@ -1114,12 +1091,11 @@ void Danich_SSD130x_Fast<_BUFF>::_print(const void *txt, bool isProgmem, uint8_t
         uint16_t r = _readCharAt(basePtr, curPos, isProgmem);
         curPos += (uint8_t)(r >> 8);
         uint16_t num = _getGlyphIndex((uint8_t)r);
-        uint16_t charBase = num * fontWidth * fontPages + 4;
-        uint8_t baseX = numX + n * charStepX;
+                uint8_t baseX = numX + n * charStepX;
 
         for (uint8_t p = 0; p < fontPages; p++)
         {
-          uint16_t pageAddr = charBase + (uint16_t)p * fontWidth;
+          uint16_t pageAddr = _glyphAddr(num, p);
           for (uint8_t k = 0; k < fontWidth; k++)
           {
             uint8_t fontByte = pgm_read_byte(&insFont.font[pageAddr + k]) ^ invertMask;
@@ -1176,7 +1152,7 @@ void Danich_SSD130x_Fast<_BUFF>::_print(const void *txt, bool isProgmem, uint8_t
           uint16_t r = _readCharAt(basePtr, curPos, isProgmem);
           curPos += (uint8_t)(r >> 8);
           uint16_t num = _getGlyphIndex((uint8_t)r);
-          uint16_t glyphAddr = num * fontWidth * fontPages + (uint16_t)p * fontWidth + 4;
+          uint16_t glyphAddr = _glyphAddr(num, p);
           for (uint8_t k = 0; k < fontWidth; k++)
           {
             _writeDataByte(pgm_read_byte(&insFont.font[glyphAddr + k]) ^ invertMask, tx);
@@ -1208,7 +1184,7 @@ void Danich_SSD130x_Fast<_BUFF>::_print(const void *txt, bool isProgmem, uint8_t
           uint16_t r = _readCharAt(basePtr, curPos, isProgmem);
           curPos += (uint8_t)(r >> 8);
           uint16_t num = _getGlyphIndex((uint8_t)r);
-          uint16_t glyphAddr = num * fontWidth * fontPages + (uint16_t)srcPage * fontWidth + 4;
+          uint16_t glyphAddr = _glyphAddr(num, srcPage);
 
           for (uint8_t k = 0; k < fontWidth; k++)
           {
@@ -1270,7 +1246,7 @@ uint16_t Danich_SSD130x_Fast<_BUFF>::_printScroll(const void *str, bool isProgme
   uint8_t scale = txtScale;
   uint8_t charStepX = fontWidth * scale;
   uint8_t totalPages = fontPages * scale;
-  if (_BUFF && !flgPageCoord)
+  if (!flgPageCoord)
     row = (row > 63) ? 7 : (uint8_t)((row >> 3) + totalPages - 1);
 
   const uint8_t *basePtr = (const uint8_t *)str;
@@ -1364,7 +1340,7 @@ uint16_t Danich_SSD130x_Fast<_BUFF>::_printScroll(const void *str, bool isProgme
           uint16_t res = _readCharAt(basePtr, curBytePos, isProgmem);
           curStepBytes = (uint8_t)(res >> 8);
           uint16_t num = _getGlyphIndex((uint8_t)res);
-          glyphBase = num * fontWidth * fontPages + (uint16_t)srcPage * fontWidth + 4;
+          glyphBase = _glyphAddr(num, srcPage);
           needGlyph = false;
           needCol = true;
         }
@@ -1553,7 +1529,7 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
   uint8_t endCol = winX + winW - 1;
   uint8_t fontWidth = insFont.width;
   uint8_t fontPages = insFont.height >> 3;
-  if (_BUFF && !flgPageCoord)
+  if (!flgPageCoord)
     row = (row > 63) ? 7 : (uint8_t)((row >> 3) + fontPages - 1);
   int8_t firstPage = (int8_t)row + 1 - (int8_t)fontPages;
   uint8_t p0 = (firstPage < 0) ? 0 : (uint8_t)firstPage;
@@ -1600,18 +1576,21 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
 
     if (hwSpaceCols == 0)
     {
-      if (toRight && hwCharIdx == 0 && hwColIdx == 0)
-        hwCharIdx = _danichPrevChar(base, 0, isProgmem, isUtf8);
+      if (hwCharIdx == 0xFFFF)
+        hwCharIdx = toRight ? _danichPrevChar(base, 0, isProgmem, isUtf8) : 0;
       c1 = isProgmem ? pgm_read_byte(base + hwCharIdx) : *(base + hwCharIdx);
     }
 
     if (hwSpaceCols == 0 && c1 == '\0')
     {
-      hwCharIdx = 0;
+      hwCharIdx = 0xFFFF;
       if (gapCols > 0)
         hwSpaceCols = gapCols;
       else
+      {
+        hwCharIdx = 0;
         c1 = isProgmem ? pgm_read_byte(base) : *base;
+      }
     }
 
     if (hwSpaceCols > 0 || c1 == '\0')
@@ -1627,12 +1606,11 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
       uint8_t c2 = isUtf8 ? (isProgmem ? pgm_read_byte(ptr + 1) : *(ptr + 1)) : 0;
       uint16_t res = _danichDecodeChar(c1, c2, codingName);
       uint16_t num = _getGlyphIndex((uint8_t)res);
-      uint16_t charBase = num * fontWidth * fontPages + 4;
-      uint8_t drawCol = toRight ? (fontWidth - 1 - hwColIdx) : hwColIdx;
+            uint8_t drawCol = toRight ? (fontWidth - 1 - hwColIdx) : hwColIdx;
       for (uint8_t p = p0; p <= p1; p++)
       {
         uint8_t srcPage = (uint8_t)((int8_t)p - firstPage);
-        uint16_t glyphAddr = charBase + (uint16_t)srcPage * fontWidth + drawCol;
+        uint16_t glyphAddr = _glyphAddr(num, srcPage) + drawCol;
         Wire.write(pgm_read_byte(&insFont.font[glyphAddr]) ^ invertMask);
       }
       if (++hwColIdx >= fontWidth)
@@ -1640,14 +1618,17 @@ void Danich_SSD130x_Fast<_BUFF>::_printTickerHW(const void *str, bool isProgmem,
         hwColIdx = 0;
         if (toRight)
         {
-          if (hwCharIdx == 0 && gapCols > 0)
+          if (hwCharIdx == 0)
+          {
             hwSpaceCols = gapCols;
+            hwCharIdx = 0xFFFF;
+          }
           else
             hwCharIdx = _danichPrevChar(base, hwCharIdx, isProgmem, isUtf8);
         }
         else
         {
-          hwCharIdx += (uint8_t)(res >> 8);
+          hwCharIdx += (uint16_t)(res >> 8);
         }
       }
     }
@@ -1669,14 +1650,20 @@ void Danich_SSD130x_Fast<_BUFF>::stopScroll()
     hwScrollOn = false;
   }
   tickerX = 32767;
-  hwCharIdx = 0;
+  hwCharIdx = 0xFFFF;
   hwColIdx = 0;
   hwSpaceCols = 0;
   hwWaitShift = false;
 }
 
 //*********************************************************************
-static __attribute__((noinline)) uint16_t _danichDecodeChar(uint8_t c1, uint8_t c2, uint8_t coding)
+template <uint8_t _BUFF>
+__attribute__((noinline)) uint16_t Danich_SSD130x_Fast<_BUFF>::_glyphAddr(uint16_t num, uint8_t page) const
+{
+  return num * insFont.width * (insFont.height >> 3) + 4 + (uint16_t)page * insFont.width;
+}
+
+static __attribute__((noinline, unused)) uint16_t _danichDecodeChar(uint8_t c1, uint8_t c2, uint8_t coding)
 {
   if (coding == TXT_UTF8)
   {
@@ -1729,7 +1716,9 @@ void Danich_SSD130x_Fast<_BUFF>::_setWindow(uint8_t col0, uint8_t col1, uint8_t 
 {
   if (hwWaitShift)
   {
-    while (millis() - tTicker < 20);
+    while (millis() - tTicker < 20)
+      yield();
+    hwWaitShift = false;
   }
   Wire.beginTransmission(dispAddr);
   Wire.write(SSD1306_COMMAND);
