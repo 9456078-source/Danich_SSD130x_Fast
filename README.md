@@ -183,7 +183,7 @@ void setup() {
   myOLED.print(F(" RUN "), 8, 6);
   myOLED.invText(false);
   myOLED.print(F("Ver: "), 52, 6);
-  myOLED.printPadZero(211, 3);
+  myOLED.printPadZero(212, 3);
 }
 
 void loop() {
